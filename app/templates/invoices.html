@@ -1,0 +1,590 @@
+{% extends "base.html" %}
+
+{% block title %}发票台账 - 发票报销系统{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>发票台账</h1>
+    <div class="page-actions">
+        <select id="filterDept" onchange="loadInvoices()">
+            <option value="">全部部门</option>
+        </select>
+        <select id="filterStatus" onchange="loadInvoices()">
+            <option value="">全部状态</option>
+            <option value="normal">正常</option>
+            <option value="reimbursed">已报销</option>
+            <option value="deleted">已删除</option>
+            <option value="duplicate">重复发票</option>
+        </select>
+        <button class="btn-success" onclick="showUploadModal()">上传发票</button>
+        <button class="btn-primary" onclick="showBatchUpdateModal()">批量更新</button>
+        <button class="btn-danger" onclick="batchDeleteInvoices()">删除</button>
+        <button class="btn-success" onclick="createReimbursement()">生成报销事项</button>
+    </div>
+</div>
+
+<div class="table-container">
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th><input type="checkbox" id="selectAll" onchange="toggleSelectAll()"></th>
+                <th>发票号码</th>
+                <th>发票日期</th>
+                <th>销售方</th>
+                <th>购买方</th>
+                <th>含税金额</th>
+                <th>部门</th>
+                <th>人员</th>
+                <th>状态</th>
+            </tr>
+        </thead>
+        <tbody id="invoiceTableBody">
+        </tbody>
+    </table>
+</div>
+
+<!-- 批量更新弹窗 -->
+<div id="batchUpdateModal" class="modal">
+    <div class="modal-content">
+        <h2>批量更新</h2>
+        <form id="batchUpdateForm" onsubmit="batchUpdate(event)">
+            <div class="form-group">
+                <label>部门</label>
+                <select id="batchDept">
+                    <option value="">-- 请选择 --</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>人员</label>
+                <select id="batchEmp">
+                    <option value="">-- 请选择 --</option>
+                </select>
+            </div>
+            <div class="form-actions">
+                <button type="button" class="btn-secondary" onclick="closeBatchModal()">取消</button>
+                <button type="submit" class="btn-primary">保存</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- 上传发票弹窗 -->
+<div id="uploadModal" class="modal">
+    <div class="modal-content">
+        <h2>上传发票</h2>
+        <div class="upload-area" id="uploadArea">
+            <input type="file" id="invoiceFile" accept=".pdf,.ofd" multiple style="display: none;" onchange="handleFileSelect(event)">
+            <div class="upload-placeholder" onclick="document.getElementById('invoiceFile').click()">
+                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                    <polyline points="17 8 12 3 7 8"></polyline>
+                    <line x1="12" y1="3" x2="12" y2="15"></line>
+                </svg>
+                <p>点击选择文件或拖拽文件到此处</p>
+                <p class="upload-hint">支持 PDF 和 OFD 格式，可多选</p>
+            </div>
+            <div class="upload-preview" id="uploadPreview" style="display: none;">
+                <div class="file-list" id="fileList"></div>
+            </div>
+        </div>
+        <div class="upload-progress" id="uploadProgress" style="display: none;">
+            <div class="progress-bar">
+                <div class="progress-fill" id="progressFill"></div>
+            </div>
+            <p class="progress-text" id="progressText">准备上传...</p>
+        </div>
+        <div class="upload-result" id="uploadResult" style="display: none;">
+            <h3>上传结果</h3>
+            <div class="result-summary" id="resultSummary"></div>
+            <div class="result-details" id="resultDetails"></div>
+        </div>
+        <div class="form-actions">
+            <button type="button" class="btn-secondary" onclick="closeUploadModal()">关闭</button>
+            <button type="button" class="btn-primary" id="uploadBtn" onclick="uploadInvoices()" disabled>上传</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let invoices = [];
+let departments = [];
+let employees = [];
+let selectedInvoiceIds = new Set();
+
+async function loadDepartments() {
+    const res = await fetch('/api/departments');
+    departments = await res.json();
+    updateDeptSelects();
+}
+
+async function loadEmployees() {
+    const res = await fetch('/api/employees');
+    employees = await res.json();
+    updateEmpSelects();
+}
+
+function updateDeptSelects() {
+    const options = '<option value="">-- 请选择 --</option>' +
+        departments.map(d => `<option value="${d.id}">${d.name}</option>`).join('');
+    document.getElementById('filterDept').innerHTML = '<option value="">全部部门</option>' +
+        departments.map(d => `<option value="${d.id}">${d.name}</option>`).join('');
+    document.getElementById('batchDept').innerHTML = options;
+}
+
+function updateEmpSelects() {
+    document.getElementById('batchEmp').innerHTML = '<option value="">-- 请选择 --</option>' +
+        employees.map(e => `<option value="${e.id}">${e.name} (${e.department_name || '无部门'})</option>`).join('');
+}
+
+async function loadInvoices() {
+    const deptId = document.getElementById('filterDept').value;
+    const status = document.getElementById('filterStatus').value;
+    let url = '/api/invoices?';
+    if (deptId) url += `department_id=${deptId}&`;
+    if (status) url += `status=${status}`;
+
+    const res = await fetch(url);
+    const data = await res.json();
+    invoices = data.items;
+    renderTable();
+}
+
+function renderTable() {
+    const tbody = document.getElementById('invoiceTableBody');
+    tbody.innerHTML = invoices.map(inv => {
+        // 发票号码链接：只有文件存在时才显示链接
+        const invoiceNumberLink = inv.file_path
+            ? `<a href="/api/invoices/${inv.id}/file" target="_blank" class="invoice-link" title="点击查看发票文件">${inv.invoice_number || '-'}</a>`
+            : (inv.invoice_number || '-');
+
+        return `
+        <tr>
+            <td><input type="checkbox" class="invoice-checkbox" value="${inv.id}"
+                ${selectedInvoiceIds.has(inv.id) ? 'checked' : ''}
+                onchange="updateSelection()"></td>
+            <td>${invoiceNumberLink}</td>
+            <td>${inv.invoice_date || '-'}</td>
+            <td>${inv.seller_name || '-'}</td>
+            <td>${inv.buyer_name || '-'}</td>
+            <td>¥${(inv.total_amount || 0).toFixed(2)}</td>
+            <td>${inv.department_name || '-'}</td>
+            <td>${inv.employee_name || '-'}</td>
+            <td>${getStatusText(inv.status)}</td>
+        </tr>
+        `;
+    }).join('');
+}
+
+function getStatusText(status) {
+    const map = {normal: '正常', reimbursed: '已报销', deleted: '已删除', duplicate: '重复发票'};
+    return map[status] || status;
+}
+
+function toggleSelectAll() {
+    const checked = document.getElementById('selectAll').checked;
+    document.querySelectorAll('.invoice-checkbox').forEach(cb => {
+        cb.checked = checked;
+        const id = parseInt(cb.value);
+        if (checked) selectedInvoiceIds.add(id);
+        else selectedInvoiceIds.delete(id);
+    });
+}
+
+function updateSelection() {
+    selectedInvoiceIds.clear();
+    document.querySelectorAll('.invoice-checkbox:checked').forEach(cb => {
+        selectedInvoiceIds.add(parseInt(cb.value));
+    });
+}
+
+function showBatchUpdateModal() {
+    if (selectedInvoiceIds.size === 0) {
+        alert('请先选择要更新的发票');
+        return;
+    }
+    document.getElementById('batchUpdateModal').style.display = 'block';
+}
+
+function closeBatchModal() {
+    document.getElementById('batchUpdateModal').style.display = 'none';
+}
+
+async function batchUpdate(e) {
+    e.preventDefault();
+    const department_id = document.getElementById('batchDept').value || null;
+    const employee_id = document.getElementById('batchEmp').value || null;
+
+    try {
+        const res = await fetch('/api/invoices/batch-update', {
+            method: 'PUT',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                invoice_ids: Array.from(selectedInvoiceIds),
+                department_id,
+                employee_id
+            })
+        });
+        const data = await res.json();
+        if (data.success) {
+            closeBatchModal();
+            selectedInvoiceIds.clear();
+            loadInvoices();
+        } else {
+            alert(data.message);
+        }
+    } catch (err) {
+        console.error(err);
+    }
+}
+
+async function createReimbursement() {
+    if (selectedInvoiceIds.size === 0) {
+        alert('请先选择要报销的发票');
+        return;
+    }
+
+    // 检查所选发票的部门
+    const selectedInvoices = invoices.filter(inv => selectedInvoiceIds.has(inv.id));
+    const departments = [...new Set(selectedInvoices.map(inv => inv.department_id).filter(Boolean))];
+
+    let department_id = null;
+    if (departments.length === 0) {
+        alert('所选发票未指定部门，请先设置部门');
+        return;
+    } else if (departments.length > 1) {
+        alert('所选发票包含多个部门，请选择同一部门的发票');
+        return;
+    } else {
+        department_id = departments[0];
+    }
+
+    try {
+        const res = await fetch('/api/reimbursements', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                invoice_ids: Array.from(selectedInvoiceIds),
+                department_id
+            })
+        });
+        const data = await res.json();
+        if (data.success) {
+            alert('报销事项创建成功');
+            selectedInvoiceIds.clear();
+            window.location.href = '/reimbursements';
+        } else {
+            alert(data.message);
+        }
+    } catch (err) {
+        console.error(err);
+    }
+}
+
+async function batchDeleteInvoices() {
+    if (selectedInvoiceIds.size === 0) {
+        alert('请先选择要删除的发票');
+        return;
+    }
+
+    const count = selectedInvoiceIds.size;
+    if (!confirm(`确定要删除选中的 ${count} 张发票吗？\n删除后将同时删除文件和数据库记录，此操作不可恢复！`)) {
+        return;
+    }
+
+    try {
+        const res = await fetch('/api/invoices/batch-delete', {
+            method: 'DELETE',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                invoice_ids: Array.from(selectedInvoiceIds)
+            })
+        });
+        const data = await res.json();
+        if (data.success) {
+            alert(data.message);
+            selectedInvoiceIds.clear();
+            document.getElementById('selectAll').checked = false;
+            loadInvoices();
+        } else {
+            alert(data.message);
+        }
+    } catch (err) {
+        console.error(err);
+        alert('删除失败');
+    }
+}
+
+async function scanInvoices() {
+    if (!confirm('确定要扫描发票文件夹吗？')) return;
+
+    try {
+        const res = await fetch('/api/invoices/scan', {
+            method: 'POST'
+        });
+        const data = await res.json();
+        alert(data.message);
+        if (data.success) {
+            loadInvoices();
+        }
+    } catch (err) {
+        console.error(err);
+        alert('扫描失败');
+    }
+}
+
+// 上传发票相关函数
+let selectedFiles = [];
+
+function showUploadModal() {
+    document.getElementById('uploadModal').style.display = 'block';
+    resetUploadForm();
+}
+
+function closeUploadModal() {
+    document.getElementById('uploadModal').style.display = 'none';
+    resetUploadForm();
+}
+
+function resetUploadForm() {
+    selectedFiles = [];
+    document.getElementById('invoiceFile').value = '';
+    document.getElementById('uploadPreview').style.display = 'none';
+    document.querySelector('.upload-placeholder').style.display = 'block';
+    document.getElementById('uploadProgress').style.display = 'none';
+    document.getElementById('uploadResult').style.display = 'none';
+    document.getElementById('uploadBtn').disabled = true;
+}
+
+function handleFileSelect(event) {
+    const files = Array.from(event.target.files);
+    if (files.length > 0) {
+        selectedFiles = files;
+        showFilePreview(files);
+    }
+}
+
+function showFilePreview(files) {
+    document.querySelector('.upload-placeholder').style.display = 'none';
+    document.getElementById('uploadPreview').style.display = 'block';
+    document.getElementById('uploadBtn').disabled = false;
+
+    const fileList = document.getElementById('fileList');
+    fileList.innerHTML = files.map((file, index) => `
+        <div class="file-item">
+            <span class="file-icon">📄</span>
+            <span class="file-name">${file.name}</span>
+            <span class="file-size">${formatFileSize(file.size)}</span>
+            <button type="button" class="btn-remove" onclick="removeFile(${index})">×</button>
+        </div>
+    `).join('');
+}
+
+function formatFileSize(bytes) {
+    if (bytes === 0) return '0 B';
+    const k = 1024;
+    const sizes = ['B', 'KB', 'MB', 'GB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i];
+}
+
+function removeFile(index) {
+    selectedFiles.splice(index, 1);
+    if (selectedFiles.length === 0) {
+        document.getElementById('uploadPreview').style.display = 'none';
+        document.querySelector('.upload-placeholder').style.display = 'block';
+        document.getElementById('uploadBtn').disabled = true;
+    } else {
+        showFilePreview(selectedFiles);
+    }
+}
+
+async function uploadInvoices() {
+    if (selectedFiles.length === 0) {
+        alert('请选择要上传的文件');
+        return;
+    }
+
+    // 显示进度条
+    document.getElementById('uploadProgress').style.display = 'block';
+    document.getElementById('uploadResult').style.display = 'none';
+    document.getElementById('uploadBtn').disabled = true;
+
+    const results = {
+        success: [],
+        duplicate: [],
+        failed: []
+    };
+
+    let currentIndex = 0;
+    const totalFiles = selectedFiles.length;
+
+    // 依次上传每个文件
+    for (const file of selectedFiles) {
+        currentIndex++;
+        const progress = Math.round((currentIndex - 1) / totalFiles * 100);
+        document.getElementById('progressFill').style.width = progress + '%';
+        document.getElementById('progressText').textContent = `正在上传 (${currentIndex}/${totalFiles}): ${file.name}`;
+
+        try {
+            const result = await uploadSingleFile(file);
+            if (result.success) {
+                results.success.push({
+                    filename: file.name,
+                    invoiceNumber: result.data.invoice.invoice_number
+                });
+            } else if (result.duplicate) {
+                results.duplicate.push({
+                    filename: file.name,
+                    message: result.message
+                });
+            } else {
+                results.failed.push({
+                    filename: file.name,
+                    message: result.message
+                });
+            }
+        } catch (error) {
+            results.failed.push({
+                filename: file.name,
+                message: error.message || '上传失败'
+            });
+        }
+    }
+
+    // 完成上传
+    document.getElementById('progressFill').style.width = '100%';
+    document.getElementById('progressText').textContent = '上传完成';
+
+    // 显示结果
+    showUploadResults(results);
+
+    // 刷新发票列表
+    loadInvoices();
+}
+
+function uploadSingleFile(file) {
+    return new Promise((resolve, reject) => {
+        const formData = new FormData();
+        formData.append('file', file);
+
+        const xhr = new XMLHttpRequest();
+
+        xhr.addEventListener('load', () => {
+            const response = JSON.parse(xhr.responseText);
+            if (xhr.status === 200) {
+                resolve(response);
+            } else if (xhr.status === 409) {
+                resolve({ ...response, duplicate: true });
+            } else {
+                resolve(response);
+            }
+        });
+
+        xhr.addEventListener('error', () => {
+            reject(new Error('网络错误'));
+        });
+
+        xhr.open('POST', '/api/invoices/upload');
+        xhr.send(formData);
+    });
+}
+
+function showUploadResults(results) {
+    document.getElementById('uploadProgress').style.display = 'none';
+    document.getElementById('uploadResult').style.display = 'block';
+
+    const summary = document.getElementById('resultSummary');
+    const details = document.getElementById('resultDetails');
+
+    // 显示汇总
+    summary.innerHTML = `
+        <div class="summary-item success">
+            <span class="summary-count">${results.success.length}</span>
+            <span class="summary-label">成功</span>
+        </div>
+        <div class="summary-item warning">
+            <span class="summary-count">${results.duplicate.length}</span>
+            <span class="summary-label">重复（已跳过）</span>
+        </div>
+        <div class="summary-item error">
+            <span class="summary-count">${results.failed.length}</span>
+            <span class="summary-label">失败</span>
+        </div>
+    `;
+
+    // 显示详细列表
+    let detailsHTML = '';
+
+    if (results.duplicate.length > 0) {
+        detailsHTML += '<div class="result-section"><h4>重复发票（已跳过）</h4><ul>';
+        results.duplicate.forEach(item => {
+            detailsHTML += `<li>${item.filename}: ${item.message}</li>`;
+        });
+        detailsHTML += '</ul></div>';
+    }
+
+    if (results.failed.length > 0) {
+        detailsHTML += '<div class="result-section"><h4>上传失败</h4><ul>';
+        results.failed.forEach(item => {
+            detailsHTML += `<li>${item.filename}: ${item.message}</li>`;
+        });
+        detailsHTML += '</ul></div>';
+    }
+
+    if (results.success.length > 0) {
+        detailsHTML += '<div class="result-section"><h4>上传成功</h4><ul>';
+        results.success.forEach(item => {
+            detailsHTML += `<li>${item.filename} - 发票号: ${item.invoiceNumber}</li>`;
+        });
+        detailsHTML += '</ul></div>';
+    }
+
+    details.innerHTML = detailsHTML;
+}
+
+// 拖拽上传功能 - 支持多文件
+const uploadArea = document.querySelector('.upload-area');
+if (uploadArea) {
+    uploadArea.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        uploadArea.classList.add('drag-over');
+    });
+
+    uploadArea.addEventListener('dragleave', () => {
+        uploadArea.classList.remove('drag-over');
+    });
+
+    uploadArea.addEventListener('drop', (e) => {
+        e.preventDefault();
+        uploadArea.classList.remove('drag-over');
+
+        const files = Array.from(e.dataTransfer.files);
+        if (files.length > 0) {
+            // 检查文件格式
+            const validFiles = files.filter(file => {
+                const fileExt = file.name.split('.').pop().toLowerCase();
+                return fileExt === 'pdf' || fileExt === 'ofd';
+            });
+
+            if (validFiles.length === 0) {
+                alert('仅支持 PDF 和 OFD 格式的文件');
+                return;
+            }
+
+            if (validFiles.length < files.length) {
+                alert(`已过滤 ${files.length - validFiles.length} 个不支持的文件格式`);
+            }
+
+            selectedFiles = validFiles;
+            showFilePreview(selectedFiles);
+        }
+    });
+}
+
+loadDepartments();
+loadEmployees();
+loadInvoices();
+</script>
+{% endblock %}

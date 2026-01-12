@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+
+{% block title %}部门档案 - 发票报销系统{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>部门档案</h1>
+    <button class="btn-primary" onclick="showAddModal()">新增部门</button>
+</div>
+
+<div class="table-container">
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>部门编码</th>
+                <th>部门名称</th>
+                <th>创建时间</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody id="deptTableBody">
+        </tbody>
+    </table>
+</div>
+
+<!-- 新增/编辑部门弹窗 -->
+<div id="deptModal" class="modal">
+    <div class="modal-content">
+        <h2 id="modalTitle">新增部门</h2>
+        <form id="deptForm" onsubmit="saveDepartment(event)">
+            <input type="hidden" id="deptId">
+            <div class="form-group">
+                <label>部门编码</label>
+                <input type="text" id="deptCode" required>
+            </div>
+            <div class="form-group">
+                <label>部门名称</label>
+                <input type="text" id="deptName" required>
+            </div>
+            <div class="form-actions">
+                <button type="button" class="btn-secondary" onclick="closeModal()">取消</button>
+                <button type="submit" class="btn-primary">保存</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let departments = [];
+
+async function loadDepartments() {
+    try {
+        const res = await fetch('/api/departments');
+        departments = await res.json();
+        renderTable();
+    } catch (err) {
+        console.error(err);
+    }
+}
+
+function renderTable() {
+    const tbody = document.getElementById('deptTableBody');
+    tbody.innerHTML = departments.map(dept => `
+        <tr>
+            <td>${dept.code}</td>
+            <td>${dept.name}</td>
+            <td>${dept.created_at}</td>
+            <td>
+                <button class="btn-small" onclick="editDept(${dept.id})">编辑</button>
+                <button class="btn-small btn-danger" onclick="deleteDept(${dept.id})">删除</button>
+            </td>
+        </tr>
+    `).join('');
+}
+
+function showAddModal() {
+    document.getElementById('modalTitle').textContent = '新增部门';
+    document.getElementById('deptId').value = '';
+    document.getElementById('deptCode').value = '';
+    document.getElementById('deptName').value = '';
+    document.getElementById('deptModal').style.display = 'block';
+}
+
+function editDept(id) {
+    const dept = departments.find(d => d.id === id);
+    if (!dept) return;
+
+    document.getElementById('modalTitle').textContent = '编辑部门';
+    document.getElementById('deptId').value = dept.id;
+    document.getElementById('deptCode').value = dept.code;
+    document.getElementById('deptName').value = dept.name;
+    document.getElementById('deptModal').style.display = 'block';
+}
+
+function closeModal() {
+    document.getElementById('deptModal').style.display = 'none';
+}
+
+async function saveDepartment(e) {
+    e.preventDefault();
+    const id = document.getElementById('deptId').value;
+    const code = document.getElementById('deptCode').value;
+    const name = document.getElementById('deptName').value;
+
+    try {
+        const url = id ? `/api/departments/${id}` : '/api/departments';
+        const method = id ? 'PUT' : 'POST';
+
+        const res = await fetch(url, {
+            method,
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({code, name})
+        });
+        const data = await res.json();
+
+        if (data.success) {
+            closeModal();
+            loadDepartments();
+        } else {
+            alert(data.message);
+        }
+    } catch (err) {
+        console.error(err);
+    }
+}
+
+async function deleteDept(id) {
+    if (!confirm('确定要删除该部门吗？')) return;
+
+    try {
+        const res = await fetch(`/api/departments/${id}`, {method: 'DELETE'});
+        const data = await res.json();
+        if (data.success) {
+            loadDepartments();
+        } else {
+            alert(data.message);
+        }
+    } catch (err) {
+        console.error(err);
+    }
+}
+
+loadDepartments();
+</script>
+{% endblock %}

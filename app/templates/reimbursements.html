@@ -1,0 +1,257 @@
+{% extends "base.html" %}
+
+{% block title %}报销管理 - 发票报销系统{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>报销管理</h1>
+    <div class="page-actions">
+        <select id="filterDept" onchange="loadReimbursements()">
+            <option value="">全部部门</option>
+        </select>
+        <select id="filterStatus" onchange="loadReimbursements()">
+            <option value="">全部状态</option>
+            <option value="pending">待处理</option>
+            <option value="completed">已完成</option>
+        </select>
+        <button class="btn-danger" onclick="batchDeleteReimbursements()">删除</button>
+    </div>
+</div>
+
+<div class="table-container">
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th><input type="checkbox" id="selectAll" onchange="toggleSelectAll()"></th>
+                <th>报销单号</th>
+                <th>报销事由</th>
+                <th>部门</th>
+                <th>发票数量</th>
+                <th>金额合计</th>
+                <th>状态</th>
+                <th>凭证生成</th>
+                <th>创建时间</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody id="reimburseTableBody">
+        </tbody>
+    </table>
+</div>
+
+<!-- 报销详情弹窗 -->
+<div id="detailModal" class="modal">
+    <div class="modal-content modal-large">
+        <h2>报销详情</h2>
+        <div id="detailContent"></div>
+        <div class="form-actions">
+            <button type="button" class="btn-secondary" onclick="closeDetailModal()">关闭</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let reimbursements = [];
+let departments = [];
+let selectedReimbursementIds = new Set();
+
+async function loadDepartments() {
+    const res = await fetch('/api/departments');
+    departments = await res.json();
+    updateDeptSelect();
+}
+
+function updateDeptSelect() {
+    document.getElementById('filterDept').innerHTML = '<option value="">全部部门</option>' +
+        departments.map(d => `<option value="${d.id}">${d.name}</option>`).join('');
+}
+
+async function loadReimbursements() {
+    const deptId = document.getElementById('filterDept').value;
+    const status = document.getElementById('filterStatus').value;
+    let url = '/api/reimbursements?';
+    if (deptId) url += `department_id=${deptId}&`;
+    if (status) url += `status=${status}`;
+
+    const res = await fetch(url);
+    const data = await res.json();
+    reimbursements = data.items;
+    renderTable();
+}
+
+function renderTable() {
+    const tbody = document.getElementById('reimburseTableBody');
+    tbody.innerHTML = reimbursements.map(r => `
+        <tr>
+            <td><input type="checkbox" class="reimbursement-checkbox" value="${r.id}"
+                onchange="updateSelection()"></td>
+            <td>${r.code}</td>
+            <td>
+                <span class="description-display" id="desc-${r.id}">${r.description || '-'}</span>
+                <button class="btn-small btn-link" onclick="editDescription(${r.id})">修改</button>
+            </td>
+            <td>${r.department_name || '-'}</td>
+            <td>${r.invoice_count}</td>
+            <td>¥${r.total_amount.toFixed(2)}</td>
+            <td>${getStatusText(r.status)}</td>
+            <td>${r.voucher_generated ? '是' : '否'}</td>
+            <td>${r.created_at}</td>
+            <td>
+                <button class="btn-small" onclick="viewDetail(${r.id})">查看</button>
+                ${!r.voucher_generated ? `<button class="btn-small btn-success" onclick="generateVoucher(${r.id})">生成凭证</button>` : ''}
+            </td>
+        </tr>
+    `).join('');
+}
+
+function getStatusText(status) {
+    const map = {pending: '待处理', completed: '已完成'};
+    return map[status] || status;
+}
+
+function toggleSelectAll() {
+    const checked = document.getElementById('selectAll').checked;
+    document.querySelectorAll('.reimbursement-checkbox').forEach(cb => {
+        cb.checked = checked;
+        const id = parseInt(cb.value);
+        if (checked) selectedReimbursementIds.add(id);
+        else selectedReimbursementIds.delete(id);
+    });
+}
+
+function updateSelection() {
+    selectedReimbursementIds.clear();
+    document.querySelectorAll('.reimbursement-checkbox:checked').forEach(cb => {
+        selectedReimbursementIds.add(parseInt(cb.value));
+    });
+}
+
+async function editDescription(id) {
+    const currentDesc = document.getElementById(`desc-${id}`).textContent;
+    const newDesc = prompt('请输入报销事由：', currentDesc === '-' ? '' : currentDesc);
+
+    if (newDesc === null) return; // 用户取消
+
+    try {
+        const res = await fetch(`/api/reimbursements/${id}`, {
+            method: 'PUT',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({description: newDesc})
+        });
+        const data = await res.json();
+        if (data.success) {
+            document.getElementById(`desc-${id}`).textContent = newDesc || '-';
+        } else {
+            alert(data.message);
+        }
+    } catch (err) {
+        console.error(err);
+        alert('修改失败');
+    }
+}
+
+async function batchDeleteReimbursements() {
+    if (selectedReimbursementIds.size === 0) {
+        alert('请先选择要删除的报销记录');
+        return;
+    }
+
+    const count = selectedReimbursementIds.size;
+    if (!confirm(`确定要删除选中的 ${count} 条报销记录吗？\n删除后关联的发票状态将恢复为"正常"。`)) {
+        return;
+    }
+
+    try {
+        const res = await fetch('/api/reimbursements/batch-delete', {
+            method: 'DELETE',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                reimbursement_ids: Array.from(selectedReimbursementIds)
+            })
+        });
+        const data = await res.json();
+        if (data.success) {
+            alert(data.message);
+            selectedReimbursementIds.clear();
+            document.getElementById('selectAll').checked = false;
+            loadReimbursements();
+        } else {
+            alert(data.message);
+        }
+    } catch (err) {
+        console.error(err);
+        alert('删除失败');
+    }
+}
+
+async function viewDetail(id) {
+    try {
+        const res = await fetch(`/api/reimbursements/${id}`);
+        const data = await res.json();
+
+        let invoiceHtml = data.invoices.map(inv => `
+            <tr>
+                <td>${inv.invoice_number}</td>
+                <td>${inv.invoice_date || '-'}</td>
+                <td>${inv.seller_name || '-'}</td>
+                <td>¥${(inv.total_amount || 0).toFixed(2)}</td>
+            </tr>
+        `).join('');
+
+        document.getElementById('detailContent').innerHTML = `
+            <div class="detail-info">
+                <p><strong>报销单号：</strong>${data.code}</p>
+                <p><strong>报销事由：</strong>${data.description || '-'}</p>
+                <p><strong>部门：</strong>${data.department_name || '-'}</p>
+                <p><strong>金额合计：</strong>¥${data.total_amount.toFixed(2)}</p>
+                <p><strong>状态：</strong>${getStatusText(data.status)}</p>
+                <p><strong>凭证生成：</strong>${data.voucher_generated ? '是' : '否'}</p>
+            </div>
+            <h3>关联发票</h3>
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>发票号码</th>
+                        <th>开票日期</th>
+                        <th>销售方</th>
+                        <th>金额</th>
+                    </tr>
+                </thead>
+                <tbody>${invoiceHtml}</tbody>
+            </table>
+        `;
+        document.getElementById('detailModal').style.display = 'block';
+    } catch (err) {
+        console.error(err);
+    }
+}
+
+function closeDetailModal() {
+    document.getElementById('detailModal').style.display = 'none';
+}
+
+async function generateVoucher(id) {
+    if (!confirm('确定要生成财务凭证吗？')) return;
+
+    try {
+        const res = await fetch(`/api/reimbursements/${id}/generate-voucher`, {
+            method: 'POST'
+        });
+        const data = await res.json();
+        if (data.success) {
+            alert('财务凭证生成成功');
+            loadReimbursements();
+        } else {
+            alert(data.message);
+        }
+    } catch (err) {
+        console.error(err);
+    }
+}
+
+loadDepartments();
+loadReimbursements();
+</script>
+{% endblock %}

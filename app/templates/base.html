@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}发票报销系统{% endblock %}</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+    {% if session.logged_in %}
+    <div class="layout">
+        <nav class="sidebar">
+            <div class="sidebar-header">
+                <h2>发票报销系统</h2>
+            </div>
+            <ul class="sidebar-menu">
+                <li><a href="/" {% if request.endpoint == 'main.index' %}class="active"{% endif %}>首页</a></li>
+                <li><a href="/departments" {% if request.endpoint == 'main.departments' %}class="active"{% endif %}>部门档案</a></li>
+                <li><a href="/employees" {% if request.endpoint == 'main.employees' %}class="active"{% endif %}>人员档案</a></li>
+                <li><a href="/invoices" {% if request.endpoint == 'main.invoices' %}class="active"{% endif %}>发票台账</a></li>
+                <li><a href="/reimbursements" {% if request.endpoint == 'main.reimbursements' %}class="active"{% endif %}>报销管理</a></li>
+            </ul>
+            <div class="sidebar-footer">
+                <span>{{ session.username }}</span>
+                <button onclick="logout()">退出</button>
+            </div>
+        </nav>
+        <main class="main-content">
+            {% block content %}{% endblock %}
+        </main>
+    </div>
+    {% else %}
+    {% block login_content %}{% endblock %}
+    {% endif %}
+
+    <script src="/static/js/main.js"></script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

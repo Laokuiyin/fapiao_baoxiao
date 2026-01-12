@@ -1,0 +1,5 @@
+Flask==3.0.0
+watchdog==4.0.0
+pdfplumber==0.10.3
+Pillow==10.1.0
+python-ofd-parser==0.1.2

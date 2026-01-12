@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+
+{% block title %}登录 - 发票报销系统{% endblock %}
+
+{% block login_content %}
+<div class="login-container">
+    <div class="login-box">
+        <h1>发票报销系统</h1>
+        <form id="loginForm" onsubmit="handleLogin(event)">
+            <div class="form-group">
+                <label>用户名</label>
+                <input type="text" id="username" name="username" required>
+            </div>
+            <div class="form-group">
+                <label>密码</label>
+                <input type="password" id="password" name="password">
+            </div>
+            <button type="submit" class="btn-primary">登录</button>
+        </form>
+        <p id="loginError" class="error-message"></p>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function handleLogin(e) {
+    e.preventDefault();
+    const username = document.getElementById('username').value;
+    const password = document.getElementById('password').value;
+
+    try {
+        const res = await fetch('/auth/login', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({username, password})
+        });
+        const data = await res.json();
+
+        if (data.success) {
+            window.location.href = '/';
+        } else {
+            document.getElementById('loginError').textContent = data.message;
+        }
+    } catch (err) {
+        console.error(err);
+    }
+}
+</script>
+{% endblock %}

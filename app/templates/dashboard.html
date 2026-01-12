@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+
+{% block title %}首页 - 发票报销系统{% endblock %}
+
+{% block content %}
+<div class="dashboard">
+    <h1>系统概览</h1>
+
+    <div class="stats-cards">
+        <div class="stat-card">
+            <div class="stat-label">发票总数</div>
+            <div class="stat-value" id="totalInvoices">-</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-label">正常发票</div>
+            <div class="stat-value" id="normalInvoices">-</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-label">已删除</div>
+            <div class="stat-value" id="deletedInvoices">-</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-label">重复发票</div>
+            <div class="stat-value" id="duplicateInvoices">-</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-label">发票金额合计</div>
+            <div class="stat-value" id="totalAmount">-</div>
+        </div>
+    </div>
+
+    <div class="quick-actions">
+        <h2>快捷操作</h2>
+        <div class="action-buttons">
+            <a href="/departments" class="btn-secondary">管理部门</a>
+            <a href="/employees" class="btn-secondary">管理人员</a>
+            <a href="/invoices" class="btn-secondary">查看发票台账</a>
+            <a href="/reimbursements" class="btn-secondary">报销管理</a>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadStats() {
+    try {
+        const res = await fetch('/api/invoices/stats');
+        const data = await res.json();
+        document.getElementById('totalInvoices').textContent = data.total;
+        document.getElementById('normalInvoices').textContent = data.normal;
+        document.getElementById('deletedInvoices').textContent = data.deleted;
+        document.getElementById('duplicateInvoices').textContent = data.duplicate;
+        document.getElementById('totalAmount').textContent = '¥' + data.total_amount.toFixed(2);
+    } catch (err) {
+        console.error(err);
+    }
+}
+
+loadStats();
+</script>
+{% endblock %}

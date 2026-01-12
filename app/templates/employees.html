@@ -1,0 +1,176 @@
+{% extends "base.html" %}
+
+{% block title %}人员档案 - 发票报销系统{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>人员档案</h1>
+    <button class="btn-primary" onclick="showAddModal()">新增人员</button>
+</div>
+
+<div class="table-container">
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>人员编码</th>
+                <th>姓名</th>
+                <th>所属部门</th>
+                <th>创建时间</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody id="empTableBody">
+        </tbody>
+    </table>
+</div>
+
+<!-- 新增/编辑人员弹窗 -->
+<div id="empModal" class="modal">
+    <div class="modal-content">
+        <h2 id="modalTitle">新增人员</h2>
+        <form id="empForm" onsubmit="saveEmployee(event)">
+            <input type="hidden" id="empId">
+            <div class="form-group">
+                <label>人员编码</label>
+                <input type="text" id="empCode" required>
+            </div>
+            <div class="form-group">
+                <label>姓名</label>
+                <input type="text" id="empName" required>
+            </div>
+            <div class="form-group">
+                <label>所属部门</label>
+                <select id="empDept">
+                    <option value="">-- 请选择 --</option>
+                </select>
+            </div>
+            <div class="form-actions">
+                <button type="button" class="btn-secondary" onclick="closeModal()">取消</button>
+                <button type="submit" class="btn-primary">保存</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let employees = [];
+let departments = [];
+
+async function loadDepartments() {
+    try {
+        const res = await fetch('/api/departments');
+        departments = await res.json();
+        updateDeptSelect();
+    } catch (err) {
+        console.error(err);
+    }
+}
+
+async function loadEmployees() {
+    try {
+        const res = await fetch('/api/employees');
+        employees = await res.json();
+        renderTable();
+    } catch (err) {
+        console.error(err);
+    }
+}
+
+function updateDeptSelect() {
+    const select = document.getElementById('empDept');
+    select.innerHTML = '<option value="">-- 请选择 --</option>' +
+        departments.map(d => `<option value="${d.id}">${d.name}</option>`).join('');
+}
+
+function renderTable() {
+    const tbody = document.getElementById('empTableBody');
+    tbody.innerHTML = employees.map(emp => `
+        <tr>
+            <td>${emp.code}</td>
+            <td>${emp.name}</td>
+            <td>${emp.department_name || '-'}</td>
+            <td>${emp.created_at}</td>
+            <td>
+                <button class="btn-small" onclick="editEmp(${emp.id})">编辑</button>
+                <button class="btn-small btn-danger" onclick="deleteEmp(${emp.id})">删除</button>
+            </td>
+        </tr>
+    `).join('');
+}
+
+function showAddModal() {
+    document.getElementById('modalTitle').textContent = '新增人员';
+    document.getElementById('empId').value = '';
+    document.getElementById('empCode').value = '';
+    document.getElementById('empName').value = '';
+    document.getElementById('empDept').value = '';
+    document.getElementById('empModal').style.display = 'block';
+}
+
+function editEmp(id) {
+    const emp = employees.find(e => e.id === id);
+    if (!emp) return;
+
+    document.getElementById('modalTitle').textContent = '编辑人员';
+    document.getElementById('empId').value = emp.id;
+    document.getElementById('empCode').value = emp.code;
+    document.getElementById('empName').value = emp.name;
+    document.getElementById('empDept').value = emp.department_id || '';
+    document.getElementById('empModal').style.display = 'block';
+}
+
+function closeModal() {
+    document.getElementById('empModal').style.display = 'none';
+}
+
+async function saveEmployee(e) {
+    e.preventDefault();
+    const id = document.getElementById('empId').value;
+    const code = document.getElementById('empCode').value;
+    const name = document.getElementById('empName').value;
+    const department_id = document.getElementById('empDept').value || null;
+
+    try {
+        const url = id ? `/api/employees/${id}` : '/api/employees';
+        const method = id ? 'PUT' : 'POST';
+
+        const res = await fetch(url, {
+            method,
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({code, name, department_id})
+        });
+        const data = await res.json();
+
+        if (data.success) {
+            closeModal();
+            loadEmployees();
+        } else {
+            alert(data.message);
+        }
+    } catch (err) {
+        console.error(err);
+    }
+}
+
+async function deleteEmp(id) {
+    if (!confirm('确定要删除该人员吗？')) return;
+
+    try {
+        const res = await fetch(`/api/employees/${id}`, {method: 'DELETE'});
+        const data = await res.json();
+        if (data.success) {
+            loadEmployees();
+        } else {
+            alert(data.message);
+        }
+    } catch (err) {
+        console.error(err);
+    }
+}
+
+loadDepartments();
+loadEmployees();
+</script>
+{% endblock %}
